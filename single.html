@@ -47,7 +47,7 @@ body.dark{--ink:#edf5ef;--muted:#b5c5b9;--surface:#17231b;--page:#101812;--line:
 @media print{body{background:#fff;color:#111;font-size:10pt}.no-print,button,.sticky-actions,.dropzone,.remove-photo{display:none!important}.card{box-shadow:none;break-inside:avoid;border:1px solid #bbb}.topbar{print-color-adjust:exact;-webkit-print-color-adjust:exact}.accordion-collapse{display:block!important}.accordion-button:after{display:none}.form-control,.form-select{border:0!important;padding-left:0!important;min-height:unset!important}.photo-thumb img{height:85px}.report-only{display:block}.page-break{break-before:page}}
 
 .sticky-actions .btn{flex:1 1 150px}.sticky-actions .btn-group-row{width:100%}
-</style>
+.fi{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;pointer-events:none}.pb{position:relative;overflow:hidden}.dropzone{cursor:default}</style>
 </head>
 <body>
 <header class="topbar py-3 mb-4">
@@ -136,7 +136,7 @@ body.dark{--ink:#edf5ef;--muted:#b5c5b9;--surface:#17231b;--page:#101812;--line:
  </section>
 
  <section class="card mb-3" id="evidenceSection">
-  <div class="card-header py-3"><span class="section-title">05 · Audit Evidence Photos</span><div class="small-muted mt-1">JPG/JPEG/PNG only · Maximum 5 MB per photo · Multiple photos allowed</div></div>
+  <div class="card-header py-3"><span class="section-title">05 · Audit Evidence Photos</span><div class="small-muted mt-1">Any photo format · Any file size · Unlimited photos · Use “Take Photo” for the camera</div></div>
   <div class="card-body"><div class="row g-3" id="photoUploadAreas"></div><div class="small-muted mt-3" id="photoCount">0 photos attached</div></div>
  </section>
 
@@ -272,64 +272,65 @@ function buildChecklist(){
 }
 
 function buildPhotos(){
-
  const root=$("photoUploadAreas");
-
  photoTypes.forEach((type,i)=>{
-
   root.insertAdjacentHTML("beforeend",`<div class="col-md-6 col-xl-4"><div class="border rounded-3 p-3 h-100">
-
-   <div class="fw-bold mb-2">${i+1}. ${type}</div><div class="dropzone no-print" data-drop="${i}"><div class="fs-4">＋</div><div>Tap or drop photos here</div><div class="small-muted">JPG, PNG · Max 5 MB each</div><input class="photo-input d-none" type="file" accept="image/jpeg,image/png" multiple data-photo="${i}" ${i===0?"capture=environment":""}></div>
-
+   <div class="fw-bold mb-2">${i+1}. ${type}</div><div class="dropzone no-print" data-drop="${i}"><div class="small-muted mb-2">Any size · Any number of photos</div><div class="d-flex gap-2 justify-content-center flex-wrap"><label class="btn btn-success btn-sm mb-0 pb">📷 Take Photo<input class="photo-input fi" type="file" accept="image/*" capture="environment" data-photo="${i}"></label><label class="btn btn-outline-success btn-sm mb-0 pb">🖼️ Choose Photos / Files<input class="photo-input fi" type="file" accept="image/*,.heic,.heif" multiple data-photo="${i}"></label></div></div>
    <div class="photo-grid mt-2" id="photoGrid-${i}"></div>
-
   </div></div>`);
-
  });
-
  root.querySelectorAll(".dropzone").forEach(zone=>{
-
-  zone.addEventListener("click",e=>{if(e.target.tagName!=="INPUT")zone.querySelector("input").click()});
-
   zone.addEventListener("dragover",e=>{e.preventDefault();zone.style.background="#e1f4e5"});
-
   zone.addEventListener("dragleave",()=>zone.style.background="");
-
   zone.addEventListener("drop",e=>{e.preventDefault();zone.style.background="";addPhotos(Number(zone.dataset.drop),e.dataTransfer.files)});
-
  });
-
- root.querySelectorAll(".photo-input").forEach(inp=>inp.addEventListener("change",e=>{addPhotos(Number(inp.dataset.photo),e.target.files);inp.value=""}));
-
+ root.querySelectorAll(".photo-input").forEach(inp=>inp.addEventListener("change",async e=>{const files=Array.from(e.target.files||[]);await addPhotos(Number(inp.dataset.photo),files);inp.value=""}));
 }
 
+/* ---- Photo helpers: any size, any number, camera + gallery, stored in IndexedDB ---- */
+const IDB={db:null,open(){return new Promise(res=>{let done=false;const fin=v=>{if(!done){done=true;res(v)}};setTimeout(()=>fin(null),4000);try{const r=indexedDB.open("farmAuditPhotos",1);r.onupgradeneeded=()=>{try{r.result.createObjectStore("kv")}catch(e){}};r.onsuccess=()=>fin(r.result);r.onerror=()=>fin(null);r.onblocked=()=>fin(null)}catch(e){fin(null)}})},
+ async h(){if(!this.db)this.db=await this.open();return this.db},
+ async get(k){const db=await this.h();if(!db)return null;return new Promise(res=>{try{const q=db.transaction("kv","readonly").objectStore("kv").get(k);q.onsuccess=()=>res(q.result===undefined?null:q.result);q.onerror=()=>res(null)}catch(e){res(null)}})},
+ async set(k,v){const db=await this.h();if(!db)return false;return new Promise(res=>{try{const t=db.transaction("kv","readwrite");t.objectStore("kv").put(v,k);t.oncomplete=()=>res(true);t.onerror=()=>res(false);t.onabort=()=>res(false)}catch(e){res(false)}})}};
+async function photoToJpeg(file,max=1600,q=.8){
+ let src=null,url=null;
+ if(window.createImageBitmap){try{src=await createImageBitmap(file,{imageOrientation:"from-image"})}catch(e){try{src=await createImageBitmap(file)}catch(_){src=null}}}
+ if(!src){src=await new Promise((res,rej)=>{url=URL.createObjectURL(file);const im=new Image();im.onload=()=>res(im);im.onerror=()=>rej(new Error("This photo format cannot be read by the browser"));im.src=url})}
+ try{
+  const w0=src.width||src.naturalWidth,h0=src.height||src.naturalHeight;
+  if(!w0||!h0)throw new Error("Empty image");
+  const k=Math.min(1,max/Math.max(w0,h0)),c=document.createElement("canvas");
+  c.width=Math.max(1,Math.round(w0*k));c.height=Math.max(1,Math.round(h0*k));
+  const x=c.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);x.drawImage(src,0,0,c.width,c.height);
+  const out=c.toDataURL("image/jpeg",q);c.width=c.height=0;
+  if(out.indexOf("data:image/jpeg")!==0)throw new Error("Could not convert photo");
+  return out;
+ }finally{try{if(src.close)src.close()}catch(e){}if(url)URL.revokeObjectURL(url)}
+}
+
+function savePhotos(){IDB.set(AUDIT_KEY+"_photos",photos).then(ok=>{if(!ok&&$("saveStatus"))$("saveStatus").textContent="Photos could not be auto-saved on this device. Tap Save Draft to keep them."})}
+function localSave(d){d=d||collectData();localStorage.setItem(AUDIT_KEY,JSON.stringify(Object.assign({},d,{photos:{}})))}
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 
-function addPhotos(index,fileList){
-
+async function addPhotos(index,fileList){
+ const files=Array.from(fileList||[]);if(!files.length)return;
  if(!photos[index])photos[index]=[];
-
- [...fileList].forEach(file=>{
-
-  if(!["image/jpeg","image/png"].includes(file.type)){alert(`${file.name}: Only JPG/JPEG/PNG files are accepted.`);return}
-
-  if(file.size>5*1024*1024){alert(`${file.name}: Photo exceeds 5 MB.`);return}
-
-  if(photos[index].length>=30){alert("Maximum 30 photos per evidence category.");return}
-
-  const reader=new FileReader();reader.onload=()=>{photos[index].push({name:file.name,data:reader.result,type:file.type});renderPhotos(index);updatePhotoCount()};reader.readAsDataURL(file);
-
- });
-
+ const bad=[];let ok=0;
+ for(let n=0;n<files.length;n++){
+  $("photoCount").textContent="Adding photo "+(n+1)+" of "+files.length+"…";
+  try{const data=await photoToJpeg(files[n]);photos[index].push({name:files[n].name||"photo.jpg",data,type:"image/jpeg"});ok++;renderPhotos(index)}
+  catch(e){bad.push((files[n].name||"photo")+" ("+(e&&e.message||"error")+")")}
+ }
+ updatePhotoCount();savePhotos();
+ if(bad.length)alert("These photos could not be added:\n"+bad.join("\n")+"\n\nTip: set the camera to JPEG / \"Most compatible\" format.");
 }
-
 function renderPhotos(index){
 
  const grid=$("photoGrid-"+index);grid.innerHTML="";
 
  (photos[index]||[]).forEach((p,j)=>grid.insertAdjacentHTML("beforeend",`<div class="photo-thumb"><img src="${p.data}" alt="${escapeHtml(p.name)}"><div class="small mt-1">${escapeHtml(p.name)}</div><button class="btn btn-sm btn-outline-danger w-100 mt-1 remove-photo no-print" data-pi="${index}" data-pj="${j}">Remove</button></div>`));
 
- grid.querySelectorAll(".remove-photo").forEach(b=>b.addEventListener("click",()=>{photos[index].splice(Number(b.dataset.pj),1);renderPhotos(index);updatePhotoCount()}));
+ grid.querySelectorAll(".remove-photo").forEach(b=>b.addEventListener("click",()=>{photos[index].splice(Number(b.dataset.pj),1);renderPhotos(index);updatePhotoCount();savePhotos()}));
 
 }
 
@@ -406,7 +407,7 @@ function restoreData(data){
 
  if(data.checklist)data.checklist.forEach((cat,ci)=>cat.items.forEach((it,ii)=>{const s=$(`score-${ci}-${ii}`),a=$(`actual-${ci}-${ii}`);if(s)s.value=it.score;if(a)a.value=it.actualValue||""}));
 
- photos=data.photos||{};Object.keys(photos).forEach(k=>renderPhotos(Number(k)));updatePhotoCount();
+ photos=data.photos||{};photoTypes.forEach((_,k)=>renderPhotos(k));updatePhotoCount();
 
  signatures=data.signatures||{};Object.entries(signatures).forEach(([id,src])=>{if(src){const im=new Image();im.onload=()=>{const c=$(id),ctx=c.getContext("2d");ctx.drawImage(im,0,0,c.clientWidth,c.clientHeight)};im.src=src;$(`${id}Status`).textContent="Signature restored"}});
 
@@ -444,7 +445,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function stamp(){const n=new Date(),z=x=>String(x).padStart(2,"0");return z(n.getHours())+z(n.getMinutes())+z(n.getSeconds())}
 async function saveDraft(show=true,tag="DRAFT"){
  let data;try{data=collectData()}catch(e){alert("Could not read the form: "+e.message);return false}
- try{localStorage.setItem(AUDIT_KEY,JSON.stringify(data))}catch(e){}
+ try{localSave(data)}catch(e){}
  try{
   await downloadBlob(new Blob([JSON.stringify(data)],{type:"application/json"}),fileBase()+"_"+tag+"_"+stamp()+".json");
   $("saveStatus").textContent=tag+" file saved to Downloads at "+new Date().toLocaleTimeString();
@@ -510,7 +511,7 @@ async function exportPDF(skipValidate){
 
  for(const [label,id] of [["Auditor Signature","auditorSignature"],["Farmer Signature","farmerSignature"]]){ensure(23);doc.setFontSize(9);doc.text(label,margin,y+5);if(signatures[id]){try{doc.addImage(signatures[id],"PNG",margin+40,y-2,45,15)}catch(e){}}else{doc.setDrawColor(150);doc.line(margin+40,y+12,margin+90,y+12)}y+=20}
 
- for(let i=0;i<photoTypes.length;i++){const list=photos[i]||[];if(!list.length)continue;doc.addPage();y=15;doc.setFont("helvetica","bold");doc.setFontSize(12);doc.text(photoTypes[i],margin,y);y+=6;for(const p of list){ensure(62);try{const props=doc.getImageProperties(p.data);const w=Math.min(85,pageW-margin*2),h=Math.min(50,w*props.height/props.width);doc.addImage(p.data,p.type==="image/png"?"PNG":"JPEG",margin,y,w,h);y+=h+3;doc.setFont("helvetica","normal");doc.setFontSize(8);doc.text(doc.splitTextToSize(p.name,pageW-margin*2),margin,y);y+=8}catch(e){doc.setFontSize(8);doc.text("Could not embed image: "+p.name,margin,y);y+=6}}}
+ for(let i=0;i<photoTypes.length;i++){const list=photos[i]||[];if(!list.length)continue;doc.addPage();y=15;doc.setFont("helvetica","bold");doc.setFontSize(12);doc.text(photoTypes[i],margin,y);y+=6;for(const p of list){ensure(85);try{const props=doc.getImageProperties(p.data);const ar=props.height/props.width;let w=Math.min(100,pageW-margin*2),h=w*ar;if(h>70){h=70;w=h/ar}doc.addImage(p.data,p.type==="image/png"?"PNG":"JPEG",margin,y,w,h);y+=h+3;doc.setFont("helvetica","normal");doc.setFontSize(8);doc.text(doc.splitTextToSize(p.name,pageW-margin*2),margin,y);y+=8}catch(e){doc.setFontSize(8);doc.text("Could not embed image: "+p.name,margin,y);y+=6}}}
 
  const pages=doc.getNumberOfPages();for(let p=1;p<=pages;p++){doc.setPage(p);doc.setFontSize(7);doc.setTextColor(90);doc.text("Generated by Broiler Farm SOP Audit · "+new Date().toLocaleString(),margin,pageH-7);doc.text(`Page ${p} of ${pages}`,pageW-margin,pageH-7,{align:"right"})}
 
@@ -555,24 +556,25 @@ $("submitBtn").addEventListener("click",async()=>{
   $("auditStatus").value="Submitted";
   $("saveStatus").textContent="Submitting… saving PDF to Downloads";
   const ok=await exportPDF(true);
-  try{localStorage.setItem(AUDIT_KEY,JSON.stringify(collectData()))}catch(e){}
+  try{localSave()}catch(e){}
   if(ok){$("saveStatus").textContent="Submitted at "+new Date().toLocaleTimeString()+" · PDF saved to Downloads";alert("Audit submitted. The PDF report was saved to your Downloads folder.")}
  }catch(e){alert("Submit failed: "+e.message)}
  finally{btns.forEach(b=>b.disabled=false)}
 });
 
 $("pdfBtn").addEventListener("click",()=>exportPDF());
-$("loadDraftInput").addEventListener("change",e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);restoreData(d);$("saveStatus").textContent="Draft loaded: "+f.name;alert("Draft loaded. You can continue the entry.")}catch(err){alert("This file is not a valid draft file.")}};r.readAsText(f);e.target.value=""});$("printBtn").addEventListener("click",()=>{if(!validateForm())return;window.print()});
+$("loadDraftInput").addEventListener("change",e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);restoreData(d);savePhotos();$("saveStatus").textContent="Draft loaded: "+f.name;alert("Draft loaded. You can continue the entry.")}catch(err){alert("This file is not a valid draft file.")}};r.readAsText(f);e.target.value=""});$("printBtn").addEventListener("click",()=>{if(!validateForm())return;window.print()});
 
-$("resetBtn").addEventListener("click",()=>{if(!confirm("Reset the form and remove the saved local draft? This cannot be undone."))return;localStorage.removeItem(AUDIT_KEY);location.reload()});
+$("resetBtn").addEventListener("click",async()=>{if(!confirm("Reset the form and remove the saved local draft? This cannot be undone."))return;try{localStorage.removeItem(AUDIT_KEY)}catch(e){}await IDB.set(AUDIT_KEY+"_photos",{});location.reload()});
 
 let farmCodeList=[];$("farmCode").addEventListener("change",()=>{const v=$("farmCode").value.trim();if(v&&!farmCodeList.includes(v)){farmCodeList.push(v);$("farmCodes").innerHTML=farmCodeList.map(x=>`<option value="${escapeHtml(x)}"></option>`).join("")}});
 
 try{const saved=localStorage.getItem(AUDIT_KEY);if(saved){restoreData(JSON.parse(saved));$("saveStatus").textContent="Previous local draft restored";}}catch(e){console.warn("Draft restore failed",e)}
+IDB.get(AUDIT_KEY+"_photos").then(p=>{if(p&&typeof p==="object"&&!Object.values(photos).some(a=>a&&a.length)&&Object.values(p).some(a=>a&&a.length)){photos=p;photoTypes.forEach((_,k)=>renderPhotos(k));updatePhotoCount()}});
 
-setInterval(()=>{try{const d=collectData();localStorage.setItem(AUDIT_KEY,JSON.stringify(d));$("saveStatus").textContent="Auto-saved at "+new Date().toLocaleTimeString()}catch(e){$("saveStatus").textContent="Auto-save skipped: storage limit reached"}},30000);
+setInterval(()=>{try{localSave();$("saveStatus").textContent="Auto-saved at "+new Date().toLocaleTimeString()}catch(e){$("saveStatus").textContent="Auto-save skipped: storage limit reached"}},30000);
 
-window.addEventListener("beforeunload",()=>{try{localStorage.setItem(AUDIT_KEY,JSON.stringify(collectData()))}catch(e){}});
+window.addEventListener("beforeunload",()=>{try{localSave()}catch(e){}});
 
 if("serviceWorker" in navigator&&location.protocol.startsWith("http")){window.addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}))}
 </script>
